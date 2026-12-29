@@ -875,6 +875,8 @@ struct vk_device_struct {
     bool multi_add;
     bool shader_int64;
     bool buffer_device_address;
+    PFN_vkGetBufferDeviceAddressKHR bda_khr = nullptr;
+    PFN_vkWaitSemaphoresKHR wait_khr = nullptr;
     bool vulkan_memory_model;
     bool shader_clock;
 

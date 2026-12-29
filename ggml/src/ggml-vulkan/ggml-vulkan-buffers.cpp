@@ -198,7 +198,14 @@ static vk_buffer ggml_vk_create_buffer(vk_device& device, size_t size, const std
 
     if (device->buffer_device_address) {
         const vk::BufferDeviceAddressInfo addressInfo(buf->buffer);
-        buf->bda_addr = device->device.getBufferAddress(addressInfo);
+        if (device->bda_khr) {
+            buf->bda_addr = device->bda_khr(device->device, &static_cast<const VkBufferDeviceAddressInfo &>(addressInfo));
+            if (!buf->bda_addr) throw std::runtime_error("vkGetBufferDeviceAddressKHR returned zero");
+            static std::once_flag reported;
+            std::call_once(reported, [] { std::cerr << "ggml_vulkan: KHR buffer address OK" << std::endl; });
+        } else {
+            buf->bda_addr = device->device.getBufferAddress(addressInfo);
+        }
     }
 
     device->memory_logger->log_allocation(buf, size);

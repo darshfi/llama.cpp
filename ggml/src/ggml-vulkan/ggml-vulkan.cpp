@@ -5607,6 +5607,62 @@ static bool ggml_vk_integer_dot_broken(vk::DriverId driver_id, uint32_t device_i
     return driver_id == vk::DriverId::eMesaTurnip && (device_id >> 24) == 6;
 }
 
+// Keep extension feature structs alive through createDevice. A 1.3 loader
+// can expose a 1.1 physical device with only the KHR entry points.
+struct ggml_vk_legacy_features {
+    VkPhysicalDevice16BitStorageFeatures storage16{};
+    VkPhysicalDevice8BitStorageFeatures storage8{};
+    VkPhysicalDeviceShaderFloat16Int8Features floats{};
+    VkPhysicalDeviceTimelineSemaphoreFeatures timeline{};
+    VkPhysicalDeviceBufferDeviceAddressFeatures bda{};
+    VkPhysicalDeviceVulkanMemoryModelFeatures memory{};
+    bool legacy = false;
+
+    void query(vk::PhysicalDevice gpu, const std::vector<vk::ExtensionProperties> & available,
+               VkPhysicalDeviceFeatures2 & head, VkPhysicalDeviceVulkan11Features & v11,
+               VkPhysicalDeviceVulkan12Features & v12, std::vector<const char *> * enabled = nullptr) {
+        legacy = gpu.getProperties().apiVersion < VK_API_VERSION_1_2;
+        if (!legacy) {
+            vkGetPhysicalDeviceFeatures2(gpu, &head);
+            return;
+        }
+        // Replace both aggregate feature structs, retaining the optional tail.
+        head.pNext = v12.pNext;
+        auto add = [&](auto & f, VkStructureType type, const char * name) {
+            if (name) {
+                bool found = false;
+                for (const auto & ext : available) {
+                    if (strcmp(ext.extensionName, name) == 0) {
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found) return;
+                if (enabled) enabled->push_back(name);
+            }
+            f.sType = type;
+            f.pNext = head.pNext;
+            head.pNext = &f;
+        };
+        add(storage16, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_16BIT_STORAGE_FEATURES, nullptr);
+        add(storage8, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_8BIT_STORAGE_FEATURES, "VK_KHR_8bit_storage");
+        add(floats, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES, "VK_KHR_shader_float16_int8");
+        add(timeline, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES, "VK_KHR_timeline_semaphore");
+        add(bda, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES, "VK_KHR_buffer_device_address");
+        add(memory, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_MEMORY_MODEL_FEATURES, "VK_KHR_vulkan_memory_model");
+        vkGetPhysicalDeviceFeatures2(gpu, &head);
+        v11.storageBuffer16BitAccess = storage16.storageBuffer16BitAccess;
+        v12.storageBuffer8BitAccess = storage8.storageBuffer8BitAccess;
+        v12.shaderFloat16 = floats.shaderFloat16;
+        v12.shaderInt8 = floats.shaderInt8;
+        v12.bufferDeviceAddress = bda.bufferDeviceAddress;
+        v12.vulkanMemoryModel = memory.vulkanMemoryModel;
+        if (enabled && !timeline.timelineSemaphore) {
+            throw std::runtime_error("Vulkan 1.1 needs KHR timeline semaphores for this backend");
+        }
+    }
+};
+
 vk_device ggml_vk_get_device(size_t idx) {
     VK_LOG_DEBUG("ggml_vk_get_device(" << idx << ")");
 
@@ -6140,7 +6196,8 @@ vk_device ggml_vk_get_device(size_t idx) {
             device_extensions.push_back("VK_EXT_device_fault");
         }
 
-        vkGetPhysicalDeviceFeatures2(device->physical_device, &device_features2);
+        ggml_vk_legacy_features compat;
+        compat.query(device->physical_device, ext_props, device_features2, vk11_features, vk12_features, &device_extensions);
 
         device->device_fault = device->device_fault && fault_features.deviceFault;
 
@@ -6424,7 +6481,7 @@ vk_device ggml_vk_get_device(size_t idx) {
         device_extensions.push_back("VK_KHR_shader_non_semantic_info");
 #endif
 
-        if (device->fp16) {
+        if (device->fp16 && !compat.legacy) {
             device_extensions.push_back("VK_KHR_shader_float16_int8");
         }
 
@@ -6569,6 +6626,18 @@ vk_device ggml_vk_get_device(size_t idx) {
             .setPEnabledExtensionNames(device_extensions);
         device_create_info.setPNext(&device_features2);
         device->device = device->physical_device.createDevice(device_create_info);
+        if (compat.legacy) {
+            device->wait_khr = reinterpret_cast<PFN_vkWaitSemaphoresKHR>(
+                vkGetDeviceProcAddr(device->device, "vkWaitSemaphoresKHR"));
+            if (!device->wait_khr) throw std::runtime_error("Missing vkWaitSemaphoresKHR");
+            if (device->buffer_device_address) {
+                device->bda_khr = reinterpret_cast<PFN_vkGetBufferDeviceAddressKHR>(
+                    vkGetDeviceProcAddr(device->device, "vkGetBufferDeviceAddressKHR"));
+                if (!device->bda_khr) device->buffer_device_address = false;
+            }
+            std::cerr << "ggml_vulkan: Vulkan 1.1 KHR path, BDA "
+                      << (device->bda_khr ? "resolved" : "disabled") << std::endl;
+        }
 
         if (device->device_fault) {
             device->pfn_vkGetDeviceFaultInfoEXT = (PFN_vkGetDeviceFaultInfoEXT)
@@ -6929,7 +6998,8 @@ static void ggml_vk_print_gpu_info(size_t idx) {
         last_struct = (VkBaseOutStructure *)&shader_float8_features;
     }
 
-    vkGetPhysicalDeviceFeatures2(physical_device, &device_features2);
+    ggml_vk_legacy_features compat;
+    compat.query(physical_device, ext_props, device_features2, vk11_features, vk12_features);
 
     fp16 = fp16 && vk12_features.shaderFloat16;
 
@@ -20970,7 +21040,12 @@ static void ggml_backend_vk_device_event_synchronize(ggml_backend_dev_t dev, ggm
         vk::Semaphore sem = vkev->tl_semaphore.s;
         uint64_t val = vkev->tl_semaphore.value;
         vk::SemaphoreWaitInfo swi{vk::SemaphoreWaitFlags{}, sem, val};
-        VK_CHECK(device->device.waitSemaphores(swi, UINT64_MAX), "event_synchronize", device);
+        if (device->wait_khr) {
+            VK_CHECK(static_cast<vk::Result>(device->wait_khr(device->device,
+                &static_cast<const VkSemaphoreWaitInfo &>(swi), UINT64_MAX)), "event_synchronize", device);
+        } else {
+            VK_CHECK(device->device.waitSemaphores(swi, UINT64_MAX), "event_synchronize", device);
+        }
 
         // Reset and move submitted events
         for (auto& event : vkev->events_submitted) {
