@@ -74,8 +74,8 @@ shaderc::SpvCompilationResult compile_variant(size_t size, const char * data, bo
         return {};
     }
     shaderc::CompileOptions options;
-    options.SetTargetEnvironment(shaderc_target_env_vulkan, spv16 ? shaderc_env_version_vulkan_1_3 : shaderc_env_version_vulkan_1_2);
-    options.SetTargetSpirv(spv16 ? shaderc_spirv_version_1_6 : shaderc_spirv_version_1_5);
+    options.SetTargetEnvironment(shaderc_target_env_vulkan, spv16 ? shaderc_env_version_vulkan_1_3 : shaderc_env_version_vulkan_1_1);
+    options.SetTargetSpirv(spv16 ? shaderc_spirv_version_1_6 : shaderc_spirv_version_1_3);
     // spirv-opt workarounds for CM1 (#10734), BF16 (#15344), RoPE (#16860), and SPV_VALVE_mixed_float_dot_product.
     if (optimize && name.find("_cm1") == std::string::npos && name.find("bf16") == std::string::npos &&
         name.find("rope") == std::string::npos && name.find("_dot2") == std::string::npos) {
@@ -111,7 +111,7 @@ shaderc::SpvCompilationResult compile_variant(size_t size, const char * data, bo
         return {};
     }
 #ifdef GGML_VULKAN_VALIDATE
-    spv_context context = spvContextCreate(spv16 ? SPV_ENV_VULKAN_1_3 : SPV_ENV_VULKAN_1_2);
+    spv_context context = spvContextCreate(spv16 ? SPV_ENV_VULKAN_1_3 : SPV_ENV_VULKAN_1_1);
     spv_diagnostic diagnostic = nullptr;
     if (spvValidateBinary(context, result.cbegin(), result.cend() - result.cbegin(), &diagnostic) != SPV_SUCCESS) {
         error = "SPIR-V validation failed for " + name + ": " + (diagnostic ? diagnostic->error : "no diagnostic");
