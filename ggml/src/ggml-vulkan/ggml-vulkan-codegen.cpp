@@ -1223,7 +1223,8 @@ vk_pipeline ggml_vk_codegen_recompiled_pipeline(vk_device & device, const vk_pip
     if (it != cache.end()) {
         return it->second;
     }
-    const std::string recipe = ggml_vk_shader_recipe(device, anchor->shader_size, anchor->shader_data);
+    std::string recipe = ggml_vk_shader_recipe(device, anchor->shader_size, anchor->shader_data);
+    const bool baked = ggml_vk_bake_matvec(recipe, anchor->specialization_constants);
     auto result = ggml_vk_compile_variant(recipe.size(), recipe.data(), device->spirv_opt);
     if (result.spirv.empty()) {
         GGML_LOG_WARN("ggml_vulkan: using the original pipeline for %s: %s\n", anchor->name.c_str(), result.error.c_str());
@@ -1231,7 +1232,7 @@ vk_pipeline ggml_vk_codegen_recompiled_pipeline(vk_device & device, const vk_pip
         return nullptr;
     }
     vk_pipeline pipeline = ggml_vk_create_pipeline_variant(device, anchor, anchor->name + "_rc", result.spirv,
-                                                           anchor->push_constant_size, anchor->parameter_count);
+                                                           anchor->push_constant_size, anchor->parameter_count, baked);
     cache[std::string()] = pipeline;
     return pipeline;
 }
@@ -1290,7 +1291,8 @@ static vk_pipeline find_or_compile_pipeline(vk_device & device, const vk_pipelin
     }
 
     const auto t_start = std::chrono::steady_clock::now();
-    const std::string recipe = ggml_vk_shader_recipe(device, anchor->shader_size, anchor->shader_data);
+    std::string recipe = ggml_vk_shader_recipe(device, anchor->shader_size, anchor->shader_data);
+    const bool baked = ggml_vk_bake_matvec(recipe, anchor->specialization_constants);
     auto result = ggml_vk_compile_variant(recipe.size(), recipe.data(), device->spirv_opt, epilogue, ep.tensors.size());
     if (result.spirv.empty()) {
         GGML_LOG_WARN("ggml_vulkan: skipping fusion for %s: %s\n", anchor->name.c_str(), result.error.c_str());
@@ -1306,7 +1308,7 @@ static vk_pipeline find_or_compile_pipeline(vk_device & device, const vk_pipelin
     const auto   t_driver   = std::chrono::steady_clock::now();
     const std::string name = anchor->name + "_ep" + std::to_string(device->generated_pipeline_count++);
     vk_pipeline pipeline = ggml_vk_create_pipeline_variant(device, anchor, name, result.spirv,
-        epilogue_push_constant_size(anchor->push_constant_size, ep.tensors.size()), first_binding + (uint32_t) ep.buffers.size());
+        epilogue_push_constant_size(anchor->push_constant_size, ep.tensors.size()), first_binding + (uint32_t) ep.buffers.size(), baked);
     cache[epilogue] = pipeline;
     by_signature[signature] = pipeline;
 

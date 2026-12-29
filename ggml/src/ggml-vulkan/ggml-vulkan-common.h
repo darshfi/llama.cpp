@@ -40,6 +40,7 @@ struct vk_compiled_shader {
 };
 
 vk_compiled_shader ggml_vk_compile_variant(size_t size, const char * data, bool optimize, const std::string & epilogue = {}, size_t n_slots = 0);
+bool ggml_vk_bake_matvec(std::string & recipe, const std::vector<uint32_t> & spec);
 std::string ggml_vk_shader_recipe(const vk_device & device, size_t size, const char * data);
 void ggml_vk_destroy_pipeline(vk::Device& device, vk_pipeline& pipeline);
 vk_fa_tuning_params get_fa_tuning_params(const vk_device& device, uint32_t hsk, uint32_t hsv, uint32_t n_rows, uint32_t n_kv, uint32_t n_kv_heads, ggml_type k_type, ggml_type v_type, bool f32acc, uint32_t qk_ratio, bool kv_rows, bool allow_flip = true);
@@ -99,7 +100,7 @@ vk_subbuffer ggml_vk_tensor_subbuffer(const ggml_backend_vk_context * ctx, const
 // creates a pipeline from different SPIR-V, with the same settings as base (spec constants, flags)
 vk_pipeline ggml_vk_create_pipeline_variant(vk_device & device, const vk_pipeline & base, const std::string & name,
                                             const std::vector<uint32_t> & spirv, uint32_t push_constant_size,
-                                            uint32_t parameter_count);
+                                            uint32_t parameter_count, bool baked);
 void ggml_vk_cmd_label_begin(vk::CommandBuffer buf, const char * name);
 void ggml_vk_ctx_end(vk_context& ctx);
 void ggml_vk_ctx_begin(vk_device& device, vk_context& subctx, bool one_time = true);

@@ -688,7 +688,7 @@ static void ggml_vk_init_iq_grids(vk_device & device) {
 // Experimental workaround for Adreno drivers rejecting VkSpecializationInfo.
 // Only handle dense matvec recipes whose SpecId layout is known. The full
 // recipe (including these defines) is already the compiled shader cache key.
-static bool ggml_vk_bake_matvec(std::string & recipe, const std::vector<uint32_t> & spec) {
+bool ggml_vk_bake_matvec(std::string & recipe, const std::vector<uint32_t> & spec) {
     const char * mode = std::getenv("GGML_VK_BAKE_SPEC_CONSTANTS");
     if (!mode || (strcmp(mode, "1") && strcmp(mode, "q5"))) return false;
     if (recipe.rfind("mul_mat_vec_", 0) != 0 ||
@@ -980,7 +980,7 @@ static void ggml_vk_create_pipeline_func(vk_device& device, vk_pipeline& pipelin
 
 vk_pipeline ggml_vk_create_pipeline_variant(vk_device & device, const vk_pipeline & base, const std::string & name,
                                             const std::vector<uint32_t> & spirv, uint32_t push_constant_size,
-                                            uint32_t parameter_count) {
+                                            uint32_t parameter_count, bool baked) {
     GGML_ASSERT(base->compiled);
     vk_pipeline pipeline = std::make_shared<vk_pipeline_struct>();
     pipeline->name = name;
@@ -994,7 +994,8 @@ vk_pipeline ggml_vk_create_pipeline_variant(vk_device & device, const vk_pipelin
 #endif
     ggml_vk_create_pipeline_func(device, pipeline, spirv.size() * sizeof(uint32_t), spirv.data(), base->entrypoint,
                                  parameter_count, base->wg_denoms, base->specialization_constants,
-                                 base->disable_robustness, base->require_full_subgroups, base->required_subgroup_size);
+                                 base->disable_robustness, base->require_full_subgroups, base->required_subgroup_size, baked);
+    if (baked) std::cerr << "ggml_vulkan: baked variant OK " << name << std::endl;
     return pipeline;
 }
 
