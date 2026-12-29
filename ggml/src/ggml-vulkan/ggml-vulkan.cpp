@@ -685,9 +685,36 @@ static void ggml_vk_init_iq_grids(vk_device & device) {
     ggml_vk_buffer_write(device->iq_grid_buf, 0, grids.get(), sizeof(vk_iq_grids));
 }
 
+// Experimental workaround for Adreno drivers rejecting VkSpecializationInfo.
+// Only handle dense matvec recipes whose SpecId layout is known. The full
+// recipe (including these defines) is already the compiled shader cache key.
+static bool ggml_vk_bake_matvec(std::string & recipe, const std::vector<uint32_t> & spec) {
+    const char * mode = std::getenv("GGML_VK_BAKE_SPEC_CONSTANTS");
+    if (!mode || (strcmp(mode, "1") && strcmp(mode, "q5"))) return false;
+    if (recipe.rfind("mul_mat_vec_", 0) != 0 ||
+        recipe.find("\nMAT_VEC_BF16_INPUT=1\n") == std::string::npos ||
+        (spec.size() != 3 && spec.size() != 4)) return false;
+    const auto start = recipe.find(' ');
+    if (start == std::string::npos) return false;
+    const auto file = recipe.substr(start + 1, recipe.find(' ', start + 1) - start - 1);
+    if (file != "mul_mat_vec_q5_k.comp" &&
+        (strcmp(mode, "q5") == 0 || (file != "mul_mat_vec.comp" &&
+         file != "mul_mat_vec_q2_k.comp" && file != "mul_mat_vec_q3_k.comp" &&
+         file != "mul_mat_vec_q4_k.comp" && file != "mul_mat_vec_q6_k.comp"))) return false;
+    const uint32_t bf16 = spec.size() == 4 ? spec[3] : 0;
+    if (!spec[0] || !spec[1] || !spec[2] || bf16 > 1) return false;
+    recipe += "GGML_BAKE_X=" + std::to_string(spec[0]) + "\n";
+    recipe += "GGML_BAKE_ROWS=" + std::to_string(spec[1]) + "\n";
+    recipe += "GGML_BAKE_COLS=" + std::to_string(spec[2]) + "\n";
+    recipe += "GGML_BAKE_BF16=" + std::to_string(bf16) + "\n";
+    std::cerr << "ggml_vulkan: baking " << file << " X=" << spec[0] << " rows=" << spec[1]
+              << " cols=" << spec[2] << " bf16=" << bf16 << std::endl;
+    return true;
+}
+
 static void ggml_vk_create_pipeline_func(vk_device& device, vk_pipeline& pipeline, size_t spv_size, const void* spv_data, const std::string entrypoint,
                                          uint32_t parameter_count, std::array<uint32_t, 3> wg_denoms, std::vector<uint32_t> specialization_constants,
-                                         bool disable_robustness, bool require_full_subgroups, uint32_t required_subgroup_size) {
+                                         bool disable_robustness, bool require_full_subgroups, uint32_t required_subgroup_size, bool baked = false) {
     VK_LOG_DEBUG("ggml_vk_create_pipeline(" << device->name << ", " << pipeline->name << ", " << entrypoint << ", " << parameter_count <<
                  ", (" << wg_denoms[0] << "," << wg_denoms[1] << "," << wg_denoms[2] << "), specialization_constants, " <<
                  disable_robustness << ", " << require_full_subgroups << ", " << required_subgroup_size << ")");
@@ -851,7 +878,7 @@ static void ggml_vk_create_pipeline_func(vk_device& device, vk_pipeline& pipelin
             vk::ShaderStageFlagBits::eCompute,
             pipeline->shader_module,
             entrypoint.c_str(),
-            &specialization_info);
+            baked ? nullptr : &specialization_info);
 
     vk::PipelineShaderStageRequiredSubgroupSizeCreateInfoEXT pipeline_shader_stage_required_subgroup_size_create_info;
     pipeline_shader_stage_required_subgroup_size_create_info.requiredSubgroupSize = required_subgroup_size;
@@ -5549,7 +5576,8 @@ void ggml_vk_load_shaders(vk_device& device, vk_pipeline requested) {
     // at the end to flip compile_pending/compiled and notify waiters.
     if (has_claimed_task) {
         auto & task = claimed_task;
-        const std::string recipe = ggml_vk_shader_recipe(device, task.shader_size, task.shader_data);
+        std::string recipe = ggml_vk_shader_recipe(device, task.shader_size, task.shader_data);
+        const bool baked = ggml_vk_bake_matvec(recipe, task.specialization_constants);
         const auto & shader = ggml_vk_cached_shader(recipe.size(), recipe.data(), device->spirv_opt);
         if (shader.spirv.empty()) {
             GGML_ABORT("ggml_vulkan: %s", shader.error.c_str());
@@ -5557,7 +5585,8 @@ void ggml_vk_load_shaders(vk_device& device, vk_pipeline requested) {
         ggml_vk_create_pipeline_func(device, task.pipeline, shader.spirv.size() * sizeof(uint32_t), shader.spirv.data(),
                                      task.entrypoint, task.parameter_count, task.wg_denoms,
                                      task.specialization_constants, task.disable_robustness,
-                                     task.require_full_subgroups, task.required_subgroup_size);
+                                     task.require_full_subgroups, task.required_subgroup_size, baked);
+        if (baked) std::cerr << "ggml_vulkan: baked pipeline OK " << task.pipeline->name << std::endl;
     }
 
     // Another thread may be compiling the pipeline we need; block on it here.

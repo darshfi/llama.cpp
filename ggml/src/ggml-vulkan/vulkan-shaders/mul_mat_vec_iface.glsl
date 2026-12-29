@@ -26,7 +26,11 @@ layout (binding = 1) readonly buffer BV4 {B_TYPEV4 data_b_v4[];};
 #endif
 
 #ifdef MAT_VEC_BF16_INPUT
+#ifdef GGML_BAKE_X
+const bool B_IS_BF16 = (GGML_BAKE_BF16 != 0);
+#else
 layout (constant_id = 3) const bool B_IS_BF16 = false;
+#endif
 #ifdef USE_NATIVE_BF16
 layout (binding = 1) readonly buffer B_BF16 {bfloat16_t data_b_bf16[];};
 layout (binding = 1) readonly buffer BV2_BF16 {bf16vec2 data_b_bf16_v2[];};

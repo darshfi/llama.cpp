@@ -4,7 +4,11 @@
 
 #include "mul_mat_vec_base.glsl"
 
+#ifdef GGML_BAKE_X
+layout(local_size_x = GGML_BAKE_X, local_size_y = 1, local_size_z = 1) in;
+#else
 layout(local_size_x_id = 0, local_size_y = 1, local_size_z = 1) in;
+#endif
 
 shared FLOAT_TYPE sccache[2][BLOCK_SIZE/16][16];
 

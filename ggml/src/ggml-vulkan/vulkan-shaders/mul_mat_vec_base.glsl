@@ -97,9 +97,15 @@ void get_offsets(out uint a_offset, out uint b_offset, out uint d_offset) {
 #endif
 }
 
+#ifdef GGML_BAKE_X
+const uint BLOCK_SIZE = uint(GGML_BAKE_X);
+const uint NUM_ROWS = uint(GGML_BAKE_ROWS);
+const uint NUM_COLS = uint(GGML_BAKE_COLS);
+#else
 layout (constant_id = 0) const uint BLOCK_SIZE = 32;
 layout (constant_id = 1) const uint NUM_ROWS = 1;
 layout (constant_id = 2) const uint NUM_COLS = 1;
+#endif
 
 #ifdef MUL_MAT_ID
 #define WEIGHT_SCALE_INDEX(row) (((p.fusion_flags & MAT_VEC_FUSION_FLAGS_WEIGHT_SCALE_2D) != 0) ? (expert_id * p.stride_d + (row)) : (((p.fusion_flags & MAT_VEC_FUSION_FLAGS_WEIGHT_SCALE_VEC) != 0) ? expert_id : 0u))
